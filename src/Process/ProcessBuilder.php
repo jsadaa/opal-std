@@ -7,6 +7,7 @@ namespace Opal\Process;
 use Opal\Collection\Map;
 use Opal\Collection\Sequence;
 use Opal\Filesystem\Path;
+use Opal\Option\Option;
 use Opal\Process\Exception\InvalidCommand;
 use Opal\Process\Exception\InvalidWorkingDirectory;
 use Opal\Process\Exception\ProcessSpawnFailed;
@@ -19,7 +20,8 @@ final readonly class ProcessBuilder
     private Str $command;
     /** @var Sequence<Str> */
     private Sequence $args;
-    private Path $workingDirectory;
+    /** @var Option<Path> */
+    private Option $workingDirectory;
     /** @var Map<Str, Str> */
     private Map $environment;
     private ProcessStreams $streams;
@@ -27,12 +29,13 @@ final readonly class ProcessBuilder
 
     /**
      * @param Sequence<Str> $args
+     * @param Option<Path> $workingDirectory
      * @param Map<Str, Str> $environment
      */
     private function __construct(
         Str $command,
         Sequence $args,
-        Path $workingDirectory,
+        Option $workingDirectory,
         Map $environment,
         ProcessStreams $streams,
         bool $inheritEnv,
@@ -45,17 +48,13 @@ final readonly class ProcessBuilder
         $this->inheritEnv = $inheritEnv;
     }
 
-    /**
-     * Piped streams, current directory, inherited environment.
-     *
-     * @psalm-suppress ImpureFunctionCall
-     */
+    /** Piped streams, current directory, inherited environment. */
     public static function from(string | Str $command): self
     {
         return new self(
             Str::from($command),
             Sequence::new(),
-            Path::from(\getcwd() ?: '/'),
+            Option::none(),
             Map::new(),
             ProcessStreams::defaults(),
             true,
@@ -93,12 +92,13 @@ final readonly class ProcessBuilder
         );
     }
 
+    /** Unset, the program runs in the current directory at the time it starts. */
     public function withWorkingDirectory(string | Path $path): self
     {
         return new self(
             $this->command,
             $this->args,
-            Path::from($path),
+            Option::some(Path::from($path)),
             $this->environment,
             $this->streams,
             $this->inheritEnv,
@@ -224,8 +224,10 @@ final readonly class ProcessBuilder
             return Result::err(new InvalidCommand());
         }
 
-        if (!$this->workingDirectory->isDir()) {
-            return Result::err(new InvalidWorkingDirectory($this->workingDirectory->toString()));
+        $missingDirectory = $this->workingDirectory->filter(static fn(Path $path) => !$path->isDir());
+
+        if ($missingDirectory->isSome()) {
+            return Result::err(new InvalidWorkingDirectory($missingDirectory->unwrap()->toString()));
         }
 
         $commandArray = $this->buildCommandArray();
@@ -238,7 +240,8 @@ final readonly class ProcessBuilder
             $commandArray,
             $descriptorSpec,
             $pipes,
-            $this->workingDirectory->toString(),
+            // null: the child inherits the current directory, even one that getcwd() cannot name.
+            $this->workingDirectory->mapOr(static fn(Path $path) => $path->toString(), null),
             $this->buildEnvironmentArray(),
             ['bypass_shell' => true],
         );
