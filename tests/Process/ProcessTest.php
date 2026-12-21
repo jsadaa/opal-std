@@ -112,6 +112,46 @@ class ProcessTest extends TestCase
         $this->assertEquals($path . "\n", $stdout->toString());
     }
 
+    public function testProcessBuilderRunsInTheCurrentDirectoryAtSpawnTime(): void
+    {
+        $cwd = \getcwd();
+
+        try {
+            \chdir('/');
+            $builder = ProcessBuilder::from('pwd');
+            \chdir('/tmp');
+            $process = $builder->spawn()->unwrap();
+        } finally {
+            \chdir($cwd);
+        }
+
+        $output = $process->output(Duration::fromSeconds(5));
+        $stdout = $output->unwrap()->stdout();
+        $this->assertSame(\realpath('/tmp') . "\n", $stdout->toString());
+    }
+
+    public function testProcessBuilderDoesNotFallBackToTheRootWhenTheCurrentDirectoryIsRemoved(): void
+    {
+        $cwd = \getcwd();
+        $removed = \sys_get_temp_dir() . '/' . \uniqid('opal_removed_');
+        \mkdir($removed);
+
+        try {
+            \chdir($removed);
+            \rmdir($removed);
+            $process = ProcessBuilder::from('pwd')
+                ->spawn()
+                ->unwrap();
+        } finally {
+            \chdir($cwd);
+        }
+
+        $output = $process->output(Duration::fromSeconds(5));
+        $this->assertTrue($output->unwrap()->isFailure());
+        $stdout = $output->unwrap()->stdout();
+        $this->assertSame('', $stdout->toString());
+    }
+
     public function testProcessBuilderWithEnvironmentVariable(): void
     {
         $result = ProcessBuilder::from('sh')
